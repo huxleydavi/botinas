@@ -10054,5 +10054,168 @@ function renderizarRota() {
             window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
         }
     </script>
+
+<!--
+*****************************************************************************************************
+=====================================================================================================
+*****************************************************************************************************
+-->
+
+<!-- ===== CORREÇÕES ===== -->
+<style>
+    /* 2) número dos giros */
+    .giro-badge { display:inline-block; min-width:26px; padding:0 8px; margin-left:4px; border-radius:10px; font-size:11px; line-height:18px; background:var(--verde-claro); color:var(--verde); }
+    .btn-solid .giro-badge { background:#fff; color:var(--verde-escuro); }
+    [id^="tab_regiao_"] { height:36px; min-height:36px !important; }
+
+    /* 4) local/detalhes fora da lista */
+    #listaGastos .gasto-detalhes { display:none; }
+    .gasto-card.gasto-inativo { opacity:.55; }
+
+    /* 5) busca + Importar CSV na mesma linha e altura */
+    .linha-busca { display:flex !important; gap:10px; align-items:flex-end; }
+    .linha-busca > div:first-child { flex:1; min-width:0; }
+    .linha-busca > div:last-child label { display:none; }
+    .linha-busca input, .linha-busca .btn { height:46px; min-height:46px !important; }
+    .linha-busca .btn { width:180px !important; font-size:13px !important; white-space:nowrap; }
+    @media (max-width:600px) { .linha-busca .btn { width:138px !important; padding:0 8px !important; } }
+</style>
+<script>
+(function () {
+    const $ = id => document.getElementById(id);
+
+    // 1) erro ao importar: o contador da tabela de custo não existe na tela
+    window.carregarTabelaCustoUI = function () {};
+
+    // 2) botões das cidades
+    const regioesOriginal = carregarRegioes;
+    window.carregarRegioes = function () {
+        regioesOriginal();
+        document.querySelectorAll('[id^="tab_regiao_"] span').forEach(s => {
+            s.removeAttribute('style');
+            s.className = 'giro-badge';
+        });
+    };
+
+    // 3) produtos sem a coluna Imagem
+    const produtosOriginal = renderizarProdutos;
+    window.renderizarProdutos = function () {
+        produtosOriginal();
+        document.querySelectorAll('#listaProdutos tr').forEach(tr => {
+            if (tr.children.length === 6) tr.children[4].remove();
+        });
+    };
+
+    // 5) linha de busca
+    document.querySelectorAll('[onclick^="abrirImport"]').forEach(b => b.closest('.row').classList.add('linha-busca'));
+
+    // 4) gastos
+    $('gastoLocal').parentElement.style.display = 'none';
+    $('gastoDescricao').parentElement.style.gridColumn = '1 / -1';
+
+    let editando = null;
+    const btnSalvar = document.querySelector('[onclick="salvarGasto()"]');
+    const btnCancelar = document.createElement('button');
+    btnCancelar.className = 'btn btn-warning';
+    btnCancelar.textContent = '✖️ Cancelar edição';
+    btnCancelar.style.display = 'none';
+    btnCancelar.onclick = () => cancelarEdicao();
+    btnSalvar.after(btnCancelar);
+
+    function cancelarEdicao() {
+        if (!editando) return;
+        editando = null;
+        $('gastoValor').value = '';
+        $('gastoDescricao').value = '';
+        $('gastoData').value = hojeISO();
+        $('gastoCategoria').selectedIndex = 0;
+        btnSalvar.textContent = '💾 Salvar Gasto';
+        btnCancelar.style.display = 'none';
+    }
+
+    function atualizar() { carregarGastos(); carregarDashboard(); }
+
+    window.editarGasto = function (id) {
+        const g = getGastos().find(x => x.id === id);
+        if (!g) return;
+        editando = id;
+        $('gastoValor').value = g.valor;
+        $('gastoCategoria').value = g.categoria;
+        $('gastoData').value = g.data;
+        $('gastoDescricao').value = g.descricao || '';
+        btnSalvar.textContent = '💾 Atualizar Gasto';
+        btnCancelar.style.display = '';
+        $('gastoValor').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+
+    window.inativarGasto = function (id, inativo) {
+        const lista = getGastos();
+        const g = lista.find(x => x.id === id);
+        if (!g) return;
+        g.inativo = inativo;
+        if (setGastos(lista)) toast(inativo ? 'Gasto inativado.' : 'Gasto reaberto.', 'success');
+        atualizar();
+    };
+
+    const salvarOriginal = salvarGasto;
+    window.salvarGasto = function () {
+        if (!editando) { salvarOriginal(); return; }
+        const valor = parseFloat($('gastoValor').value);
+        const descricao = $('gastoDescricao').value.trim();
+        if (!valor || valor <= 0 || !descricao) { toast('Informe valor e descrição.', 'error'); return; }
+        const lista = getGastos();
+        const g = lista.find(x => x.id === editando);
+        if (g) Object.assign(g, { valor, descricao, categoria: $('gastoCategoria').value, data: $('gastoData').value || g.data });
+        if (!setGastos(lista)) return;
+        toast('Gasto atualizado!', 'success');
+        cancelarEdicao();
+        atualizar();
+    };
+
+    // executa uma função sem deixar os inativos entrarem nas somas
+    function comGastos(transformar, fn) {
+        const original = window.getGastos;
+        window.getGastos = () => transformar(original());
+        try { return fn(); } finally { window.getGastos = original; }
+    }
+
+    const listaOriginal = carregarGastos;
+    window.carregarGastos = function () {
+        comGastos(l => l.map(g => g.inativo ? { ...g, valor: 0 } : g), listaOriginal);
+        const todos = getGastos();
+        document.querySelectorAll('#listaGastos [onclick^="excluirGasto"]').forEach(excluir => {
+            const id = excluir.getAttribute('onclick').split("'")[1];
+            const g = todos.find(x => x.id === id);
+            if (!g) return;
+            const card = excluir.closest('.gasto-card');
+            const botao = (classe, texto, acao) => {
+                const b = document.createElement('button');
+                b.className = 'btn btn-sm ' + classe;
+                b.textContent = texto;
+                b.onclick = acao;
+                excluir.before(b);
+            };
+            botao('btn-info', '✏️ Editar', () => editarGasto(id));
+            if (g.inativo) {
+                card.classList.add('gasto-inativo');
+                card.querySelector('.valor').textContent = 'R$ ' + (Number(g.valor) || 0).toFixed(2) + ' (inativo)';
+                botao('btn-success', '↩️ Reabrir', () => inativarGasto(id, false));
+            } else {
+                botao('btn-warning', '🚫 Inativar', () => inativarGasto(id, true));
+            }
+        });
+    };
+
+    const ativos = l => l.filter(g => !g.inativo);
+    const avisosOriginal = montarAvisosPainel;
+    window.montarAvisosPainel = () => comGastos(ativos, avisosOriginal);
+    const csvOriginal = exportarGastosCSV;
+    window.exportarGastosCSV = () => comGastos(ativos, csvOriginal);
+
+    const navegarOriginal = navegar;
+    window.navegar = function (tab) { cancelarEdicao(); navegarOriginal(tab); };
+})();
+</script>
+
 </body>
 </html>
